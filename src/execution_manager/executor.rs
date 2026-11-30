@@ -1,7 +1,8 @@
 use crate::execution_manager::objects_pool::{PoolObject, PoolObjectTrait};
 use crate::execution_manager::packet::{Packet, PacketTrait};
+pub use crate::execution_manager::packets_channel::bounded::RecvOr;
 use crate::execution_manager::packets_channel::bounded::{
-    PacketsChannelReceiverBounded, PacketsChannelSenderBounded,
+    PacketsChannelReceiverBounded, PacketsChannelSenderBounded, WakeReceivers,
 };
 use crate::execution_manager::packets_channel::unbounded::PacketsChannelReceiverUnbounded;
 use crate::execution_manager::thread_pool::ScopedThreadPool;
@@ -83,9 +84,32 @@ pub struct ExecutorAddressOperations<E: AsyncExecutor> {
     address_data: AddressConsumer<E>,
     thread_pool: Option<Arc<ScopedThreadPool>>,
 }
+/// Wakes the executors waiting for a packet of an address in [`ExecutorAddressOperations::receive_packet_or`],
+/// so that they check their wake condition again.
+#[derive(Clone)]
+pub struct PacketsWaker(Arc<dyn WakeReceivers>);
+
+impl PacketsWaker {
+    pub fn wake_all(&self) {
+        self.0.wake_receivers();
+    }
+}
+
 impl<E: AsyncExecutor> ExecutorAddressOperations<E> {
     pub fn receive_packet(&self) -> Option<Packet<E::InputPacket>> {
         self.address_data.packets_queue.recv()
+    }
+
+    /// A packet if one is waiting; else [`RecvOr::Woken`] if `woken` holds; else waits for either,
+    /// `woken` being checked again whenever a [`PacketsWaker`] of the address wakes the executors.
+    /// [`RecvOr::Closed`] once no packet is left and none can come.
+    pub fn receive_packet_or(&self, woken: impl FnMut() -> bool) -> RecvOr<Packet<E::InputPacket>> {
+        self.address_data.packets_queue.recv_or(woken)
+    }
+
+    /// What wakes the executors waiting in [`Self::receive_packet_or`] for this address.
+    pub fn packets_waker(&self) -> PacketsWaker {
+        PacketsWaker(self.address_data.packets_queue.waker())
     }
 
     pub fn get_init_data(&self) -> &E::InitData {

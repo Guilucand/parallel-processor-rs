@@ -62,7 +62,11 @@ pub struct FileReader {
     current_len: usize,
     current_file_position: usize,
     is_on_disk: bool,
+    /// The read buffer of a chunk on disk, made on the first buffered read: a reader that is
+    /// cloned many times and read rarely, as a bucket's chunks are, does not keep one each.
     buffer: Option<VecReaderInner>,
+    /// Where the buffer's next fill reads from in the current chunk: `current_position` plus the
+    /// bytes it holds unread.
     buffer_position: usize,
 }
 
@@ -84,7 +88,8 @@ impl Clone for FileReader {
             current_len: self.current_len,
             current_file_position: self.current_file_position,
             is_on_disk: self.is_on_disk,
-            buffer: self.buffer.clone(),
+            // A buffer with nothing unread carries no state: the clone makes its own if it reads.
+            buffer: self.buffer.as_ref().filter(|b| b.has_unread()).cloned(),
             buffer_position: self.buffer_position,
         }
     }
@@ -103,11 +108,23 @@ impl FileReader {
         self.is_on_disk = chunk_guard.is_on_disk();
         self.current_chunk_ref = Some(chunk_guard);
 
-        if self.is_on_disk && self.buffer.is_none() {
-            self.buffer = Some(VecReaderInner::new(FILE_READ_BUFFER_SIZE))
-        }
-
         self.buffer.as_mut().map(|b| b.reset());
+    }
+
+    /// Skips `amount` bytes of the current chunk in the buffer: those it does not hold unread
+    /// move its next fill forward. With no buffer, as with an empty one, all of them do.
+    #[inline(always)]
+    fn discard_buffered(&mut self, amount: usize) {
+        Self::discard_in(&mut self.buffer, &mut self.buffer_position, amount);
+    }
+
+    /// [`Self::discard_buffered`] on the reader's buffer and buffer position alone.
+    #[inline(always)]
+    fn discard_in(buffer: &mut Option<VecReaderInner>, position: &mut usize, amount: usize) {
+        *position += match buffer {
+            Some(buffer) => buffer.discard(amount),
+            None => amount,
+        };
     }
 
     pub fn open(path: impl AsRef<Path>) -> Option<Self> {
@@ -211,7 +228,8 @@ impl Read for FileReader {
             let copyable_bytes = buf.len() - bytes_written;
 
             let copyable_bytes = if self.is_on_disk && copyable_bytes < MIN_UNBUFFERED_READ {
-                let buffer = self.buffer.as_mut().unwrap();
+                let buffer =
+                    (self.buffer).get_or_insert_with(|| VecReaderInner::new(FILE_READ_BUFFER_SIZE));
                 let copyable_bytes = buffer.read_bytes(&mut buf[bytes_written..], |buffer| {
                     let read_amount = self.current_chunk_ref.as_ref().unwrap().read_at(
                         underlying_file,
@@ -228,9 +246,7 @@ impl Read for FileReader {
                     self.current_position as u64,
                     &mut buf[bytes_written..],
                 )?;
-                self.buffer
-                    .as_mut()
-                    .map(|b| self.buffer_position += b.discard(copyable_bytes));
+                Self::discard_in(&mut self.buffer, &mut self.buffer_position, copyable_bytes);
                 copyable_bytes
             };
 
@@ -289,9 +305,7 @@ impl Seek for FileReader {
                 self.set_chunk_info(chunk_idx);
 
                 self.current_position += offset as usize;
-                self.buffer
-                    .as_mut()
-                    .map(|b| self.buffer_position += b.discard(offset as usize));
+                self.discard_buffered(offset as usize);
                 self.current_len -= offset as usize;
                 self.current_file_position = offset as usize;
 
@@ -305,9 +319,7 @@ impl Seek for FileReader {
                     offset -= clen_offset;
                     self.current_len -= clen_offset;
                     self.current_position += clen_offset;
-                    self.buffer
-                        .as_mut()
-                        .map(|b| self.buffer_position += b.discard(clen_offset as usize));
+                    self.discard_buffered(clen_offset);
                     self.current_file_position += clen_offset;
 
                     if offset == 0 {

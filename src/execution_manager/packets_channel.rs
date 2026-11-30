@@ -207,10 +207,79 @@ pub mod bounded {
         }
     }
 
+    /// What [`PacketsChannelReceiverBounded::recv_or`] gives.
+    pub enum RecvOr<T> {
+        /// An item of the queue.
+        Item(T),
+        /// No item was waiting, and the wake condition held.
+        Woken,
+        /// The queue is empty and has no senders left.
+        Closed,
+    }
+
+    /// Wakes the receivers waiting on a queue, so that they check their wake condition again,
+    /// see [`PacketsChannelReceiverBounded::recv_or`].
+    pub trait WakeReceivers: Send + Sync {
+        fn wake_receivers(&self);
+    }
+
+    impl<T: Send> WakeReceivers for BoundedQueue<T> {
+        fn wake_receivers(&self) {
+            self.receivers_waiting.notify_all();
+        }
+    }
+
+    impl<T> BoundedQueue<T> {
+        fn pop_or(&self, mut woken: impl FnMut() -> bool) -> RecvOr<T> {
+            let result = if let Some(value) = self.queue.pop() {
+                RecvOr::Item(value)
+            } else if woken() {
+                return RecvOr::Woken;
+            } else {
+                let mut result = None;
+                run_blocking_op(|| {
+                    // The condition is checked again under the parking lock before parking, so a
+                    // wake between the two checks is never lost.
+                    self.receivers_waiting.wait_for_condition(|| {
+                        if let Some(value) = self.queue.pop() {
+                            result = Some(RecvOr::Item(value));
+                        } else if woken() {
+                            result = Some(RecvOr::Woken);
+                        } else if self.senders_count.load(Ordering::Acquire) == 0 {
+                            result = Some(match self.queue.pop() {
+                                Some(value) => RecvOr::Item(value),
+                                None => RecvOr::Closed,
+                            });
+                        }
+                        result.is_some()
+                    });
+                });
+                result.unwrap()
+            };
+            if let RecvOr::Item(_) = result {
+                self.senders_waiting.notify_one();
+            }
+            result
+        }
+    }
+
     pub(crate) type PacketsChannelReceiverBounded<T> = PacketsChannelReceiver<BoundedQueue<T>>;
     pub(crate) type PacketsChannelSenderBounded<T> = PacketsChannelSender<BoundedQueue<T>>;
 
-    impl<T> PacketsChannelReceiverBounded<T> {}
+    impl<T: Send + 'static> PacketsChannelReceiverBounded<T> {
+        /// An item, waiting for one, unless `woken` holds when none is waiting (checked again at
+        /// every wake of the receivers, see [`WakeReceivers`]); `Closed` once the queue is empty
+        /// and has no senders.
+        #[inline(always)]
+        pub fn recv_or(&self, woken: impl FnMut() -> bool) -> RecvOr<T> {
+            self.queue.pop_or(woken)
+        }
+
+        /// What wakes this queue's waiting receivers.
+        pub fn waker(&self) -> Arc<dyn WakeReceivers> {
+            self.queue.clone()
+        }
+    }
     impl<T> PacketsChannelSenderBounded<T> {}
 
     impl<T: Send + 'static> PoolObjectTrait for PacketsChannelReceiverBounded<T> {

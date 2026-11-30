@@ -53,6 +53,11 @@ impl VecReaderInner {
         amount - discard_amount
     }
 
+    /// Whether it holds bytes read from the stream and not consumed yet.
+    pub fn has_unread(&self) -> bool {
+        self.pos < self.fill
+    }
+
     pub fn reset(&mut self) {
         self.fill = 0;
         self.pos = 0;
