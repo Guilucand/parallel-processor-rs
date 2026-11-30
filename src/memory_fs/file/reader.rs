@@ -361,3 +361,87 @@ impl Seek for FileReader {
         Ok(position as u64)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory_data_size::MemoryDataSize;
+    use crate::memory_fs::file::internal::MemoryFileMode;
+    use crate::memory_fs::{MemoryFs, RemoveFileMode};
+    use std::io::Read;
+
+    /// Reads `len` bytes in reads of `step` bytes: below `MIN_UNBUFFERED_READ`, through the buffer.
+    fn read_in_steps(reader: &mut FileReader, len: usize, step: usize) -> Vec<u8> {
+        let mut out = vec![0; len];
+        for piece in out.chunks_mut(step) {
+            reader.read_exact(piece).unwrap();
+        }
+        out
+    }
+
+    /// Clones read what the reader they were cloned from reads: one cloned right after a seek
+    /// (no buffer copied, one made on its first buffered read), one cloned mid-read (the buffer
+    /// and its unread bytes copied), and either after relative seeks.
+    #[test]
+    fn clones_read_as_their_original() {
+        MemoryFs::init(MemoryDataSize::from_mebioctets(64), 4, 1, 16, None);
+        let folder = std::env::temp_dir().join(format!("pp-reader-clones-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("data");
+        let data: Vec<u8> = (0..600_000u32).map(|x| (x * 7 + x / 251) as u8).collect();
+        {
+            let writer = FileWriter::create(&path, MemoryFileMode::DiskOnly);
+            for piece in data.chunks(10_000) {
+                writer.write_all_parallel(piece, 1);
+            }
+        }
+
+        let mut reader = FileReader::open(&path).unwrap();
+        reader.seek(SeekFrom::Start(123_457)).unwrap();
+        assert!(reader.is_on_disk, "the test needs a file on disk");
+
+        let mut fresh = reader.clone();
+        assert!(
+            fresh.buffer.is_none(),
+            "a buffer with nothing unread was copied"
+        );
+        let expected = &data[123_457..123_457 + 50_000];
+        assert_eq!(read_in_steps(&mut fresh, 50_000, 37), expected);
+        assert_eq!(
+            read_in_steps(&mut reader, 10_000, 1000),
+            &expected[..10_000]
+        );
+
+        // Mid-read: the original holds unread buffered bytes.
+        assert!(reader.buffer.as_ref().unwrap().has_unread());
+        let mut mid = reader.clone();
+        assert!(mid.buffer.is_some());
+        assert_eq!(read_in_steps(&mut mid, 40_000, 333), &expected[10_000..]);
+        assert_eq!(
+            read_in_steps(&mut reader, 40_000, 4096),
+            &expected[10_000..]
+        );
+
+        // Relative seeks, on a clone with no buffer and on one with a buffer.
+        let mut skipping = reader.clone();
+        assert!(skipping.buffer.is_none());
+        skipping.seek(SeekFrom::Current(12_345)).unwrap();
+        let at = 123_457 + 50_000 + 12_345;
+        assert_eq!(
+            read_in_steps(&mut skipping, 3000, 100),
+            &data[at..at + 3000]
+        );
+        skipping.seek(SeekFrom::Current(50)).unwrap();
+        assert_eq!(
+            read_in_steps(&mut skipping, 3000, 7),
+            &data[at + 3050..at + 6050]
+        );
+        let mut rest = Vec::new();
+        skipping.read_to_end(&mut rest).unwrap();
+        assert_eq!(rest, &data[at + 6050..]);
+
+        drop((reader, fresh, mid, skipping));
+        MemoryFs::remove_file(&path, RemoveFileMode::Remove { remove_fs: true }).unwrap();
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}

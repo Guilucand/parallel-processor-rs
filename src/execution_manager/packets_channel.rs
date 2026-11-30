@@ -554,3 +554,49 @@ pub mod unbounded {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::bounded::{packets_channel_bounded, RecvOr};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    /// An item waiting comes before the wake condition; with none waiting the condition wakes a
+    /// receiver, also one already blocked once it is woken; with no senders left, `Closed`.
+    #[test]
+    fn recv_or_prefers_items_then_wakes_then_closes() {
+        let (sender, receiver) = packets_channel_bounded::<u32>(4);
+        sender.send(7);
+        assert!(matches!(receiver.recv_or(|| true), RecvOr::Item(7)));
+        assert!(matches!(receiver.recv_or(|| true), RecvOr::Woken));
+
+        let flag = Arc::new(AtomicBool::new(false));
+        let blocked = {
+            let (receiver, flag) = (receiver.clone(), flag.clone());
+            std::thread::spawn(move || {
+                matches!(
+                    receiver.recv_or(|| flag.load(Ordering::SeqCst)),
+                    RecvOr::Woken
+                )
+            })
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!blocked.is_finished(), "returned with nothing to return");
+        flag.store(true, Ordering::SeqCst);
+        receiver.waker().wake_receivers();
+        assert!(blocked.join().unwrap());
+
+        // A blocked receiver gets an item sent meanwhile.
+        let waiting = {
+            let receiver = receiver.clone();
+            std::thread::spawn(move || matches!(receiver.recv_or(|| false), RecvOr::Item(9)))
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        sender.send(9);
+        assert!(waiting.join().unwrap());
+
+        drop(sender);
+        assert!(matches!(receiver.recv_or(|| false), RecvOr::Closed));
+    }
+}
