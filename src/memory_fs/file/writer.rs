@@ -107,7 +107,8 @@ impl FileWriter {
             );
             if remaining_slice.len() >= length {
                 let amount_read = read_fn(&mut remaining_slice[..length]);
-                buffer.set_len(self.len() as usize + amount_read);
+                // The chunk's own length: self.len() also counts the bytes of the filled chunks.
+                buffer.set_len(buffer.len() + amount_read);
                 self.file_length.load(Ordering::Relaxed) + buffer.len() as u64
             } else {
                 drop(buffer);
