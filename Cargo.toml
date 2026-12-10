@@ -3,7 +3,7 @@
 
 [package]
 name = "parallel-processor"
-version = "0.4.0"
+version = "0.4.1"
 authors = ["Andrea Cracco <guilucand@gmail.com>"]
 edition = "2021"
 categories = []
@@ -12,7 +12,6 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/Guilucand/parallel-processor-rs"
 
 [dependencies]
-byteorder = "1.5.1"
 crossbeam = "0.8.5"
 libc = "0.2.191"
 parking_lot = { version = "0.12.5", features = ["arc_lock", "send_guard"] }
@@ -37,7 +36,6 @@ once_cell = "1.21.4"
 limits-rs = "0.2.0"
 rustc-hash = "2.1.4"
 parking_lot_core = "0.9.12"
-itertools = "0.14.0"
 
 [dev-dependencies]
 voracious_radix_sort = { version = "1.2.2", features = ["voracious_multithread"] }
