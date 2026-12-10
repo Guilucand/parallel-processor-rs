@@ -1,4 +1,6 @@
-use crate::buckets::writers::{finalize_bucket_file, initialize_bucket_file, THREADS_BUSY_WRITING};
+use crate::buckets::writers::{finalize_bucket_file, initialize_bucket_file};
+#[cfg(feature = "debug-counters")]
+use crate::buckets::writers::THREADS_BUSY_WRITING;
 use crate::buckets::{CheckpointData, LockFreeBucket};
 use crate::memory_data_size::MemoryDataSize;
 use crate::memory_fs::file::flush::GlobalFlush;
@@ -9,6 +11,7 @@ use crate::utils::memory_size_to_log2;
 use crate::DEFAULT_BINCODE_CONFIG;
 use bincode::Encode;
 use lz4::{BlockMode, BlockSize, ContentChecksum};
+#[cfg(feature = "debug-counters")]
 use mt_debug_counters::counter::AtomicCounterGuardSum;
 use parking_lot::Mutex;
 use replace_with::replace_with_or_abort;
@@ -201,6 +204,7 @@ impl LockFreeBucket for CompressedBinaryWriter {
     }
 
     fn write_data(&self, bytes: &[u8]) -> u64 {
+        #[cfg(feature = "debug-counters")]
         let stat_raii = AtomicCounterGuardSum::new(&THREADS_BUSY_WRITING, 1);
         //
         let mut inner = self.inner.lock();
@@ -211,6 +215,7 @@ impl LockFreeBucket for CompressedBinaryWriter {
             inner.create_new_block(None);
         }
 
+        #[cfg(feature = "debug-counters")]
         drop(stat_raii);
         inner.writer.writer().len()
     }

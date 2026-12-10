@@ -1,6 +1,7 @@
 use crate::{memory_fs::file::writer::FileWriter, DEFAULT_BINCODE_CONFIG};
 use bincode::{Decode, Encode};
 use desse::{Desse, DesseSized};
+#[cfg(feature = "debug-counters")]
 use mt_debug_counters::counter::{AtomicCounter, SumMode};
 use std::io::Write;
 
@@ -9,6 +10,7 @@ use super::CheckpointData;
 pub mod compressed_binary_writer;
 pub mod lock_free_binary_writer;
 
+#[cfg(feature = "debug-counters")]
 pub(crate) static THREADS_BUSY_WRITING: AtomicCounter<SumMode> =
     declare_counter_i64!("threads_busy_writing", SumMode, false);
 

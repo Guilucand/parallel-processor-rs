@@ -3,6 +3,7 @@ use crate::memory_fs::file::internal::FileChunk;
 use crate::memory_fs::flushable_buffer::{FileFlushMode, FlushableItem};
 use crate::memory_fs::stats;
 use crossbeam::channel::*;
+#[cfg(feature = "debug-counters")]
 use mt_debug_counters::counter::{AtomicCounter, AtomicCounterGuardSum, MaxMode, SumMode};
 use parking_lot::lock_api::{RawMutex, RawRwLock};
 use parking_lot::{Mutex, RwLock};
@@ -22,18 +23,23 @@ static FLUSH_THREADS: Mutex<Vec<JoinHandle<()>>> =
 static TAKE_FROM_QUEUE_MUTEX: Mutex<()> = Mutex::const_new(parking_lot::RawMutex::INIT, ());
 static WRITING_CHECK: RwLock<()> = RwLock::const_new(parking_lot::RawRwLock::INIT, ());
 
+#[cfg(feature = "debug-counters")]
 static COUNTER_WRITING_APPEND: AtomicCounter<SumMode> =
     declare_counter_i64!("threads_file_append_count", SumMode, false);
 
+#[cfg(feature = "debug-counters")]
 static COUNTER_WRITE_AT: AtomicCounter<SumMode> =
     declare_counter_i64!("threads_write_at_count", SumMode, false);
 
+#[cfg(feature = "debug-counters")]
 static COUNTER_DISK_FLUSHES: AtomicCounter<SumMode> =
     declare_counter_i64!("disk_flushes", SumMode, false);
 
+#[cfg(feature = "debug-counters")]
 static COUNTER_BYTES_WRITTEN: AtomicCounter<SumMode> =
     declare_counter_i64!("bytes_written_count", SumMode, false);
 
+#[cfg(feature = "debug-counters")]
 static GLOBAL_QUEUE_MAX_SIZE_NOW: AtomicCounter<MaxMode> =
     declare_counter_i64!("global_queue_max_size_now", MaxMode, true);
 
@@ -77,8 +83,11 @@ impl GlobalFlush {
                     chunk: mut file_chunk,
                 } => {
                     if let FileChunk::OnMemory { chunk } = file_chunk.deref_mut() {
+                        #[cfg(feature = "debug-counters")]
                         let _stat = AtomicCounterGuardSum::new(&COUNTER_WRITING_APPEND, 1);
+                        #[cfg(feature = "debug-counters")]
                         GLOBAL_QUEUE_MAX_SIZE_NOW.max(flush_channel_receiver.len() as i64);
+                        #[cfg(feature = "debug-counters")]
                         COUNTER_DISK_FLUSHES.inc();
 
                         let offset = file.stream_position().unwrap();
@@ -97,17 +106,22 @@ impl GlobalFlush {
 
                         let len = chunk.len();
                         *file_chunk = FileChunk::OnDisk { offset, len };
+                        #[cfg(feature = "debug-counters")]
                         COUNTER_BYTES_WRITTEN.inc_by(len as i64);
                     }
                 }
                 FileFlushMode::WriteAt { buffer, offset } => {
                     let _writing_check = WRITING_CHECK.read();
+                    #[cfg(feature = "debug-counters")]
                     GLOBAL_QUEUE_MAX_SIZE_NOW.max(flush_channel_receiver.len() as i64);
 
+                    #[cfg(feature = "debug-counters")]
                     COUNTER_DISK_FLUSHES.inc();
+                    #[cfg(feature = "debug-counters")]
                     let _stat = AtomicCounterGuardSum::new(&COUNTER_WRITE_AT, 1);
                     file.seek(SeekFrom::Start(offset)).unwrap();
                     file.write_all(buffer.get()).unwrap();
+                    #[cfg(feature = "debug-counters")]
                     COUNTER_BYTES_WRITTEN.inc_by(buffer.get().len() as i64);
                 }
             }

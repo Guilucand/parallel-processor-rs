@@ -64,6 +64,12 @@ impl ProcessStats {
     pub fn get() -> Result<ProcessStats, Error> {
         macos::get_info()
     }
+
+    /// No method on this platform: always an error.
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    pub fn get() -> Result<ProcessStats, Error> {
+        Err(Error::Unsupported)
+    }
 }
 
 /// An error that occurred while trying to get the process stats.
@@ -80,4 +86,7 @@ pub enum Error {
     /// A system-native function returned an error code.
     #[error("Call to system-native API errored: {0}")]
     SystemCall(std::io::Error),
+    /// The platform has no method to get the stats
+    #[error("Process stats are not available on this platform")]
+    Unsupported,
 }

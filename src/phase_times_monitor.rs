@@ -4,8 +4,8 @@ use crate::{
 };
 use parking_lot::lock_api::RawRwLock;
 use parking_lot::RwLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-#[cfg(feature = "process-stats")]
 use {nightly_quirks::utils::NightlyUtils, parking_lot::Mutex, std::cmp::max};
 
 pub struct PhaseResult {
@@ -22,7 +22,10 @@ pub struct PhaseTimesMonitor {
 pub static PHASES_TIMES_MONITOR: RwLock<PhaseTimesMonitor> =
     RwLock::const_new(parking_lot::RawRwLock::INIT, PhaseTimesMonitor::new());
 
-#[cfg(feature = "process-stats")]
+/// Whether the run's global stats (CPU, memory and disk, sampled every 100 ms) are kept and
+/// appended to the phases' log lines: set before [`PhaseTimesMonitor::init`].
+pub static PERFORMANCE_LOG: AtomicBool = AtomicBool::new(false);
+
 struct ProcessStats {
     user_cpu_total: f64,
     kernel_cpu_total: f64,
@@ -33,7 +36,6 @@ struct ProcessStats {
     max_disk_space: u64,
 }
 
-#[cfg(feature = "process-stats")]
 impl ProcessStats {
     const fn new() -> Self {
         ProcessStats {
@@ -88,11 +90,8 @@ impl ProcessStats {
     }
 }
 
-#[cfg(feature = "process-stats")]
 static GLOBAL_STATS: Mutex<ProcessStats> = NightlyUtils::new_mutex(ProcessStats::new());
-#[cfg(feature = "process-stats")]
 static PHASE_STATS: Mutex<ProcessStats> = NightlyUtils::new_mutex(ProcessStats::new());
-#[cfg(feature = "process-stats")]
 static CURRENT_STATS: Mutex<ProcessStats> = NightlyUtils::new_mutex(ProcessStats::new());
 
 impl PhaseTimesMonitor {
@@ -107,12 +106,14 @@ impl PhaseTimesMonitor {
     pub fn init(&mut self) {
         self.timer = Some(Instant::now());
 
-        #[cfg(feature = "process-stats")]
-        {
+        if PERFORMANCE_LOG.load(Ordering::Relaxed) {
             std::thread::spawn(|| {
                 let clock = Instant::now();
 
-                let mut last_stats = crate::simple_process_stats::ProcessStats::get().unwrap();
+                // Not available on this platform: the log lines say so.
+                let Ok(mut last_stats) = crate::simple_process_stats::ProcessStats::get() else {
+                    return;
+                };
                 let mut last_clock = clock.elapsed();
 
                 loop {
@@ -183,16 +184,16 @@ impl PhaseTimesMonitor {
         crate::log_info!(
             "Started {}{}{}",
             name,
-            match () {
-                #[cfg(feature = "process-stats")]
-                () => " prev stats: ",
-                #[cfg(not(feature = "process-stats"))]
-                () => String::new(),
+            if PERFORMANCE_LOG.load(Ordering::Relaxed) {
+                " prev stats: "
+            } else {
+                ""
             },
             Self::format_process_stats()
         );
-        #[cfg(feature = "process-stats")]
-        PHASE_STATS.lock().reset();
+        if PERFORMANCE_LOG.load(Ordering::Relaxed) {
+            PHASE_STATS.lock().reset();
+        }
         self.phase = Some((name, Instant::now()));
     }
 
@@ -218,11 +219,11 @@ impl PhaseTimesMonitor {
     }
 
     fn format_process_stats() -> String {
-        #[cfg(feature = "process-stats")]
-        {
-            let memory = crate::simple_process_stats::ProcessStats::get()
-                .unwrap()
-                .memory_usage_bytes;
+        if PERFORMANCE_LOG.load(Ordering::Relaxed) {
+            let Ok(process) = crate::simple_process_stats::ProcessStats::get() else {
+                return " perf stats not available on this platform".to_string();
+            };
+            let memory = process.memory_usage_bytes;
 
             let stats = format!(
                 " GL:{} PH:{} CT: {} CM: {:.2}",
@@ -233,9 +234,9 @@ impl PhaseTimesMonitor {
             );
             CURRENT_STATS.lock().reset();
             stats
+        } else {
+            String::new()
         }
-        #[cfg(not(feature = "process-stats"))]
-        String::new()
     }
 
     pub fn get_formatted_counter(&self) -> String {

@@ -1,8 +1,10 @@
 #![cfg_attr(debug_assertions, deny(warnings))]
 
+#[cfg(feature = "debug-counters")]
 #[macro_use]
 pub extern crate mt_debug_counters;
 
+#[cfg(feature = "debug-counters")]
 pub use mt_debug_counters::logging::enable_counters_logging;
 
 pub const DEFAULT_BINCODE_CONFIG: bincode::config::Configuration = bincode::config::standard();
@@ -22,7 +24,6 @@ pub mod utils;
 
 pub use logging::{set_logger_function, LogLevel};
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub mod simple_process_stats;
 
 pub struct Utils {}

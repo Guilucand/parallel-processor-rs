@@ -28,7 +28,7 @@ backtrace = { version = "0.3.77", optional = true }
 desse = "0.2.1"
 bincode = "2.0.1"
 lz4 = "1.28.1"
-mt-debug-counters = "0.1.4"
+mt-debug-counters = { version = "0.1.4", optional = true }
 thiserror = "2.0.21"
 
 page_size = "0.6.0"
@@ -51,8 +51,8 @@ winapi = { version = "0.3.9", features = ["psapi", "processthreadsapi"] }
 procfs = "0.18.0"
 
 [features]
-no-stats = []
 memory-guards = []
 # Also enables the debug_allocator module
 track-usage = ["dep:backtrace"]
-process-stats = []
+# The debug counters (disk flushes, bytes written, threads writing) and their logging
+debug-counters = ["dep:mt-debug-counters"]
